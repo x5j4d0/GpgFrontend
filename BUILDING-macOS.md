@@ -192,25 +192,26 @@ not be able to read it.
 
 ## Keeping the fork current
 
+`main` is upstream plus a few commits of this fork's own on top, so it can't
+fast-forward to upstream. Instead, replay those commits onto the new upstream:
+
 ```sh
 git fetch upstream --tags
 git switch main
-git merge --ff-only upstream/main   # this fork's main only adds commits on top
+git rebase -S upstream/main
 git submodule sync --recursive
 git submodule update --init --recursive --force
 ./build-macos.sh
 ```
 
-If `--ff-only` refuses, `main` has commits of its own. Rebase them onto
-`upstream/main` instead.
+Because the rebase rewrites `main`, publishing it needs
+`git push --force-with-lease origin main`.
 
 ## Branches
 
 - **`main`**: upstream plus `build-macos.sh`, this document, and `.gitignore`
-  additions.
-- **`devcontainer-edits`**: a repaired `.devcontainer/` (Debian, Qt 6, Rust,
-  noVNC desktop) for Linux development and testing, plus the same macOS
-  script. Upstream removed its devcontainer in August 2026.
+  additions. It is the only branch. Upstream removed its devcontainer in
+  August 2026, and this fork no longer carries one.
 
 ## Troubleshooting
 
