@@ -83,6 +83,16 @@ fi
 command -v rustc >/dev/null || die "rustc still not on PATH. Add \"$(brew --prefix rustup)/bin\" to PATH and rerun."
 log "Using $(rustc --version)"
 
+# Rust 1.97.1 with Xcode 27.3's linker built proc-macro dylibs that macOS
+# refused to load ("mis-aligned LINKEDIT string pool", then "can't find crate
+# for `serde_derive`" and the like). Xcode sets MACOSX_DEPLOYMENT_TARGET, which
+# switches the linker to chained fixups. Rust 1.101.0 is verified to work.
+RUST_MIN="1.101.0"
+RUST_VER="$(rustc --version | awk '{print $2}')"
+if ! printf '%s\n%s\n' "${RUST_MIN}" "${RUST_VER%%-*}" | sort -V -C; then
+  die "Rust ${RUST_VER} is older than ${RUST_MIN}, which this Xcode needs. Run: rustup update stable"
+fi
+
 # --- 3. Submodules ------------------------------------------------------------
 log "Syncing git submodules (gpgme, libassuan, libgpg-error, corrosion, ...)"
 git submodule update --init --recursive
@@ -106,6 +116,21 @@ if [[ "${STATIC_GPGME}" == "1" ]]; then
   CMAKE_ARGS+=( -DGPGFRONTEND_LINK_GPGME_INTO_CORE=ON )
 else
   log "Configuring against Homebrew gpgme (simpler; app depends on brew gpgme)"
+fi
+
+# An Xcode upgrade removes the old SDK, but CMake keeps its saved paths into it
+# and fails much later with something unrelated-looking ("ICU version header
+# not found"). Stop here instead if the cache names an SDK that no longer exists.
+if [[ -f build/CMakeCache.txt ]]; then
+  STALE_SDK=""
+  while IFS= read -r sdk; do
+    [[ -d "${sdk}" ]] || { STALE_SDK="${sdk}"; break; }
+  # The class stops at "][", which joins list entries in the cache. "]" leads
+  # and "[" trails so no "[=" forms (an equivalence class to POSIX regex).
+  done < <(grep -oE '/[^]=;:" []*/MacOSX[0-9.]*\.sdk' build/CMakeCache.txt | sort -u)
+  if [[ -n "${STALE_SDK}" ]]; then
+    die "build/ was configured against ${STALE_SDK}, which no longer exists (Xcode upgraded?). Run: rm -rf build && ./build-macos.sh"
+  fi
 fi
 
 log "cmake ${CMAKE_ARGS[*]}"
@@ -243,10 +268,15 @@ TROUBLESHOOTING
   * CMake can't find Qt:  echo "\$CMAKE_PREFIX_PATH"  should point at $(brew --prefix qt)
   * Rust errors from corrosion:  ensure rustup's bin dir is on PATH, e.g.
         export PATH="$(brew --prefix rustup)/bin:\$PATH"   then rerun.
+  * "can't find crate for \`serde_derive\`" / "mis-aligned LINKEDIT string pool":
+    Rust too old for this Xcode's linker.  rustup update stable, then move
+    aside or delete build/${BUILD_TYPE}/cargo and rerun.
   * gpgme not found (STATIC_GPGME=0):  ensure 'brew install gpgme' succeeded and
         'pkg-config --exists gpgme && echo ok' prints ok.
   * Switching generators (e.g. you built before this script used Xcode):
     CMake refuses to reconfigure an existing cache with a different
     generator, so a clean rebuild is required, not just a re-run.
+  * After an Xcode upgrade (e.g. "ICU version header not found"): the cache
+    still points at the old SDK.  rm -rf build && ./build-macos.sh
   * Clean slate:  rm -rf build && ./build-macos.sh
 EOF

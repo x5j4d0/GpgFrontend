@@ -32,10 +32,10 @@ breaks, the cause is most often an Xcode or Qt upgrade (see
 
 | Component | Tested version | Notes |
 | --------- | -------------- | ----- |
-| macOS | 26.7, Apple Silicon | Intel: Homebrew is in `/usr/local` |
-| Xcode | 27.0 | The full Xcode.app, not just the Command Line Tools |
+| macOS | 27.3.1, Apple Silicon | Intel: Homebrew is in `/usr/local` |
+| Xcode | 27.3 | The full Xcode.app, not just the Command Line Tools |
 | Homebrew | current | <https://brew.sh> |
-| Rust | 1.97.1 via `rustup` | Builds the rPGP engine (corrosion) |
+| Rust | 1.101.0 via `rustup` | Builds the rPGP engine (corrosion). 1.101.0 at least with Xcode 27.3: see [Troubleshooting](#rust-errors-from-corrosion) |
 
 ### Homebrew formulae
 
@@ -218,7 +218,11 @@ Because the rebase rewrites `main`, publishing it needs
 ### After an Xcode upgrade
 
 Configure fails with "No CMAKE_CXX_COMPILER could be found" or xcodebuild
-plugin errors. Finish Xcode's setup, then do a clean build:
+plugin errors. Or it fails much later with something that looks unrelated, such
+as "ICU version header not found": the CMake cache in `build/` still points
+into the old Xcode's SDK, which the upgrade removed. `build-macos.sh` now stops
+early with this advice when it finds such a path. Finish Xcode's setup, then do
+a clean build:
 
 ```sh
 xcodebuild -runFirstLaunch
@@ -259,6 +263,20 @@ Put rustup's toolchain on `PATH`:
 
 ```sh
 export PATH="$(brew --prefix rustup)/bin:$PATH"
+```
+
+If the build fails in `_cargo-build_gf_rust` with "can't find crate for
+`serde_derive`" (or `thiserror_impl`, `zeroize_derive` and the like), and a
+"mis-aligned LINKEDIT string pool" line further up, Rust is too old for the
+Xcode linker. Xcode sets `MACOSX_DEPLOYMENT_TARGET`, which makes the linker
+write Rust's proc-macro libraries in a newer format. With Rust 1.97.1 and
+Xcode 27.3, macOS then refused to load them. Rust 1.101.0 works, and
+`build-macos.sh` refuses anything older. Update Rust, then clear the broken
+Rust output, because cargo otherwise reuses it:
+
+```sh
+rustup update stable
+rm -rf build/RelWithDebInfo/cargo && ./build-macos.sh
 ```
 
 ### Module verification fails ("do not resolve in the bundle")
